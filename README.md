@@ -1,10 +1,13 @@
 # p7d-markdown-it-table-ex
 
-A markdown-it plugin. For table processing, this plugin plus some extended syntax.
+Table-ex adds row headers, table wrappers, and grouped column headers to
+markdown-it tables. It sets `scope="col"` on column headers.
 
-- matrix (enabled by default.)
-- wrapper (option.)
-- colgroup (option.)
+- `matrix` defaults to `true` and converts marked cells to row headers.
+- `wrapper` defaults to `false` and adds a `div.table-wrapper` around each table.
+- `colgroup` defaults to `false` and enables grouped column headers.
+- `colgroupWithNoAsterisk` defaults to `false` and selects plain group names
+  when `colgroup` is enabled.
 
 Use this plugin together with
 [`@peaceroad/markdown-it-multimd-table`](https://www.npmjs.com/package/%40peaceroad%2Fmarkdown-it-multimd-table),
@@ -24,17 +27,32 @@ const md = mdit({ html: true }).use(mditMultimdTable, {
   }).use(mditTableEx)
 ```
 
-## StrongJa detection
+Register both plugins once and reuse `md` across renders. MultiMarkdown
+replaces the block parser's `table` rule. Table-ex processes its tokens
+after inline parsing, so the two calls do not parse the table twice.
+The application controls the MultiMarkdown options. To use a different
+set of table-ex options, create a separate markdown-it instance.
 
-When `@peaceroad/markdown-it-strong-ja` is registered, this plugin detects `**` markers by checking the inline rule named `strong_ja` and relies on inline tokens. If that rule is not present, it falls back to simple `**` string checks so matrix/colgroup still work without strongJa.
+## Using strong-ja
 
-Install this plugin only once per `markdown-it` instance; create a separate instance if you need a different option set.
+`@peaceroad/markdown-it-strong-ja` is optional. You can register it before
+or after table-ex. Table-ex reads group prefixes from the Markdown source,
+so the same spacing rules apply with either setup. The inline parser still
+controls which text is bold, including the markers used by `matrix`.
 
 ## Extended notation
 
 ### matrix
 
-If the leftmost cell of the table is surrounded by `**`, it will be converted to a th element. Note that the first cell of thead can be empty.
+The top-left header cell must be empty or use `**...**` parsed as bold
+text. Headerless tables also qualify. If every row in the first `tbody`
+starts with a similarly marked cell, table-ex turns those cells into
+`<th scope="row">` and removes the outer markers. Literal markers such as
+`** row **` leave the body unchanged.
+
+A first-column cell spanning multiple rows counts once. In continuation
+rows marked with `^^`, the second column keeps its original role.
+Additional `tbody` sections stay unchanged.
 
 ```
 [Markdown]
@@ -96,7 +114,7 @@ If the leftmost cell of the table is surrounded by `**`, it will be converted to
 
 ### wrapper
 
-wrapper will be enabled as follows:
+Enable `wrapper` to wrap each table in `<div class="table-wrapper">`.
 
 ```js
 const md = mdit({ html: true }).use(mditMultimdTable, {
@@ -108,8 +126,7 @@ const md = mdit({ html: true }).use(mditMultimdTable, {
   })
 ```
 
-The table is wrapped in a div.table-wrapper element.
-I think this is useful for moving the table left and right when the screen width is narrow.
+You can apply `overflow-x: auto` to `.table-wrapper` in your CSS for horizontal scrolling on narrow screens.
 
 ```
 [Markdown]
@@ -143,9 +160,9 @@ I think this is useful for moving the table left and right when the screen width
 </div>
 ```
 
-## colgroup
+### colgroup
 
-colgroup will be enabled as follows:
+Enable `colgroup` to split a header cell into a group name and a label.
 
 ```js
 const md = mdit({ html: true }).use(mditMultimdTable, {
@@ -157,15 +174,35 @@ const md = mdit({ html: true }).use(mditMultimdTable, {
   })
 ```
 
-If you use grouped header notation in the table header (e.g., `**group:** hh1`), a `<thead>` with two tr lines will be generated. A `<colgroup>` is generated when at least one adjacent group spans multiple columns. If there is no grouped header notation or only one, a normal single-row header is output and no colgroup is generated.
+Start the cell with a group name in `**`. Put the colon immediately before
+or after the closing `**`.
 
-In other words, to determine the group, if there is `**` at the beginning of a cell followed by `:**` (`：**`), it becomes a candidate, and is determined by matching it with the adjacent cells.
+- With an ASCII colon, insert at least one ASCII space before the label,
+  as in `**head**: word` or `**head:** word`. The compact forms
+  `**head**:word`, `**head:**word` and `**キー:**ワード` stay ordinary
+  headers, even if the inline parser renders the name in bold.
+- With a full-width colon, the space is optional. Adjacent cells
+  `**キー：**ワード` and `**キー**：意味` share the heading `キー`
+  above the labels `ワード` and `意味`.
+- In an existing two-row header you can still write `**head:**` on the
+  first row and put the labels on the second row.
 
-**Examples**:
+At least two cells in the first header row must use group notation.
+Table-ex creates a second header row or uses the existing second row,
+removing recognized prefixes from its grouped cells. Adjacent cells with
+the same group name share a heading, even when they use different forms.
+Table-ex adds a `<colgroup>` only when a group spans multiple columns.
+Ungrouped cells span both rows. If you already use bold labels followed
+by colons and want to keep them in one row, write `**head** : word`
+with a space before the colon or leave `colgroup` disabled.
+
+With `linkify` enabled, leave a space before an email address, as in
+`**連絡先**： a@example.org`. Automatic links are detected before table-ex
+removes the group prefix.
 
 ```
 [Markdown]
-| hh0 | **group:** hh1  | **group:** hh2  | **group2:** hh1  | **group2:** hh2  |
+| hh0 | **group**: hh1 | **group**: hh2 | **group2**: hh1 | **group2**: hh2 |
 | --- | ---- | ---- | ---- | ---- |
 | vh1 |  11  |  12  | 13  |  14  |
 | vh2 |  21  |  22  | 23  |  24  |
@@ -208,9 +245,9 @@ In other words, to determine the group, if there is `**` at the beginning of a c
 </table>
 ```
 
-### colgroup with no asterisk
+#### colgroup with no asterisk
 
-Do you find it troublesome to write `**`? You can omit it by adding more options.
+Set `colgroupWithNoAsterisk` to recognize only plain group names.
 
 ```js
 const md = mdit({ html: true }).use(mditMultimdTable, {
@@ -223,7 +260,10 @@ const md = mdit({ html: true }).use(mditMultimdTable, {
   })
 ```
 
-In this case, if you use a half-width `:`, you need to follow it with one or more half-width spaces. If you use a full-width `:`, you don't need to follow it with a space.
+This option takes effect only with `colgroup: true`. Use `foods: hh1`
+with at least one ASCII space after `:`, or `料理：hh1` with an optional
+space after `：`. In this mode, both `**foods**: hh1` and `**foods:** hh1`
+remain ordinary headers.
 
 ```
 [Markdown]

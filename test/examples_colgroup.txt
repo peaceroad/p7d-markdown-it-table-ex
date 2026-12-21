@@ -459,3 +459,76 @@
 </tr>
 </tbody>
 </table>
+
+
+[Markdown]
+| **項目** | **料理**：和食 | **料理：** 洋食 | **Drink**: Tea | **Drink:** Coffee |
+| --- | --- | --- | --- | --- |
+| **A** | 1 | 2 | 3 | 4 |
+[HTML]
+<table>
+<colgroup>
+<col>
+<col span="2">
+<col span="2">
+</colgroup>
+<thead>
+<tr>
+<th rowspan="2" scope="col">項目</th>
+<th colspan="2" scope="col">料理</th>
+<th colspan="2" scope="col">Drink</th>
+</tr>
+<tr>
+<th scope="col">和食</th>
+<th scope="col">洋食</th>
+<th scope="col">Tea</th>
+<th scope="col">Coffee</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th scope="row">A</th>
+<td>1</td>
+<td>2</td>
+<td>3</td>
+<td>4</td>
+</tr>
+</tbody>
+</table>
+
+
+[Markdown]
+| | **key:** | **key:** |
+| | **key:**word | **key:** value |
+| --- | --- | --- |
+| **A** | 1 | 2 |
+| ** B ** | 3 | 4 |
+[HTML]
+<table>
+<colgroup>
+<col>
+<col span="2">
+</colgroup>
+<thead>
+<tr>
+<th scope="col" rowspan="2"></th>
+<th scope="col" colspan="2">key</th>
+</tr>
+<tr>
+<th scope="col">**key:**word</th>
+<th scope="col">value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>A</strong></td>
+<td>1</td>
+<td>2</td>
+</tr>
+<tr>
+<td>** B **</td>
+<td>3</td>
+<td>4</td>
+</tr>
+</tbody>
+</table>

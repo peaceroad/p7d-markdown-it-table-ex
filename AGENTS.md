@@ -1,7 +1,7 @@
 # AGENTS.md
 
-This document explains how the table-ex plugin works and where the
-strongJa-aware behavior is decided.
+Table-ex reads group prefixes from the original header text. Matrix
+conversion uses the strong tokens produced by the active inline parser.
 
 ## Entry points
 
@@ -10,56 +10,63 @@ strongJa-aware behavior is decided.
   - `wrapper`: wraps each table in a `div.table-wrapper`.
   - `matrix`: converts the leftmost `td` cells into `th` when they are
     strong-wrapped.
-  - `colgroup`: generates `<colgroup>` and a two-row header when the
-    grouping notation is used in the first header row.
-
-## strongJa detection
-
-- The presence of `@peaceroad/markdown-it-strong-ja` is detected by
-  checking `md.inline.ruler.__rules__` for the rule name `strong_ja`.
-  This logic is in `hasInlineRule()`.
-- `allowStrongFallback` is set to `!hasInlineRule(state.md, 'strong_ja')`.
-  When strongJa is present, the plugin relies on token-based detection
-  only. When it is not present, the plugin falls back to `**` string
-  checks so tables still work without strongJa.
-- Token checks are cheap because markdown-it already builds inline
-  children; we keep the fallback for compatibility with standard
-  markdown-it parsing (for example, `**料理：**hh1` does not emit strong
-  tokens without strongJa).
+  - `colgroup`: groups column headers and adds `<colgroup>` when a group
+    spans multiple columns.
 
 ## Strong wrapper handling
 
-- `getStrongWrapperMode()` and `isStrongWrappedInline()` confirm that parsed
-  inline tokens support the raw `**...**` marker boundary. When no strong
-  tokens exist and strongJa is absent, the raw string fallback remains for
-  standard markdown-it compatibility.
-- `removeStrongWrappers()` removes an exact outer strong token pair by reusing
-  the already parsed children and adjusting their levels. It reparses only
-  compatibility shapes, such as tokenless standard-markdown-it CJK boundaries
-  or raw boundary markers parsed as multiple sibling strong ranges.
+- Keep table-ex independent of plugin registration and private rule names.
+  The optional strong-ja plugin can affect the inline tokens. Group syntax
+  stays the same with or without it.
+- `getStrongWrapper()` checks the source `**...**` and returns the inner
+  range bounded by parsed `strong_open` and `strong_close` tokens. Leave
+  literal markers such as `** row **` untouched.
+- `removeStrongWrappers()` uses that range to reuse children and adjust
+  levels. Defer the inner scan for sibling ranges such as `**a**b**c**`
+  until the cell is converted. Keep the compatibility reparse for them.
 
 ## Matrix behavior
 
-- `addTheadThScope()` sets `scope="col"` in the header and tracks the
-  first header cell if it is empty or strong-wrapped. Scope is applied to
-  all `th` cells in `thead`, including multi-row headers.
-- `checkTbody()` checks whether every body row starts with a strong-wrapped
-  cell. If so, `changeTdToTh()` converts those to `th` with `scope="row"`,
-  and removes strong wrappers from the inline content.
+- `processHeader()` sets `scope="col"` on all header cells even when all
+  options are off. With `matrix` enabled it records the first cell.
+  Matrix detection skips the body if this cell is neither
+  empty nor strong-wrapped. A headerless table is eligible.
+- `convertMatrix()` checks each distinct first-column cell in the first
+  `tbody` before converting any of them to `th` with `scope="row"`.
+  It skips rows already covered by that column's `rowspan`, since MultiMarkdown
+  omits the cell for `^^`. Additional bodies stay unchanged.
 - Matrix conversion runs only when `matrix` is enabled, even if `colgroup`
   rewrites the header structure.
 
 ## Colgroup behavior
 
-- When `colgroup` is enabled:
-  - If there is a single header row and at least two grouped header cells,
-    the plugin generates a two-row header and a `<colgroup>` with `span`
-    attributes when needed.
-  - Group notation is `**group:**` (or `**group：**` with full-width colon)
-    when strong markers are present. With `colgroupWithNoAsterisk`, the
-    `**` is omitted and a half-width `:` must be followed by a space.
-- When the header already has two rows, the plugin sets `colspan`/`rowspan`
-  and strips the `**group:**` prefix from the second row.
+- `processHeader()` collects matches during the scope pass only when
+  `colgroup` is enabled. Require at least two matching cells in the first
+  header row. Stop tracking group positions if this threshold is missed.
+  Merge adjacent equal names across both syntaxes and emit
+  `<colgroup>` only if a name spans multiple columns.
+- Select `groupPattern` once at registration. Both header rows use it on
+  `inline.content`. Match 0 is the complete prefix and capture 1 is the name.
+  `colgroupWithNoAsterisk` selects only plain names and has no effect without
+  `colgroup`.
+- An ASCII colon requires an ASCII space before a label in both
+  `**head**: word` and `**head:** word`. Keep standalone `**head:**` for
+  existing two-row headers. A full-width colon permits optional whitespace
+  in `**キー**：ワード` and `**キー：**ワード`. Apply the same spacing rules
+  to plain names. Ignore adjacent strong delimiter runs such as
+  `**料理：****A**`.
+- `createHeaderRows()` moves the original cell tokens into two new rows
+  so alignment, metadata, and inline transformations survive. With an
+  existing second row, `updateHeaderRows()` sets `colspan` and `rowspan`
+  and strips recognized prefixes from grouped cells in that row.
+- `stripGroupPrefix()` reuses parsed children when the prefix matches the
+  token boundary. Reparse ambiguous prefixes only. Check reference budget,
+  linkify, and typographer when changing this path.
+- Structural edits use the original token positions. `applyEdits()` takes
+  disjoint edits in source order and preserves the document array. Small
+  edits use native splice. Merge contiguous cell deletions. For batches,
+  compact only shrinking ranges from the left, keep the existing slots for
+  growing headers and expand from the right. Preserve adjacent wrappers.
 
 ## Synthetic token metadata
 
@@ -75,8 +82,8 @@ strongJa-aware behavior is decided.
 
 ## Options and registration
 
-- Public options are `matrix`, `wrapper`, `colgroup`, and
-  `colgroupWithNoAsterisk`.
+- `matrix` defaults to `true`. The other public options (`wrapper`,
+  `colgroup`, and `colgroupWithNoAsterisk`) default to `false`.
 - The plugin is registered at most once per `markdown-it` instance. Reusing
   the same instance with different table-ex options is intentionally rejected;
   create a separate `markdown-it` instance for another option set.
@@ -84,11 +91,10 @@ strongJa-aware behavior is decided.
 ## Tests
 
 - `test/test.js` runs multiple fixtures with different plugin options.
-- `test/examples_strongja.txt` is rendered with strongJa enabled to
-  validate token-based detection in more complex inline content.
-- `test/examples_colgroup.txt` includes multi-row header fixtures
-  (half-width/full-width colon) to validate existing-`thead` colgroup
-  transformations.
+- `test/examples_strongja.txt` checks complex inline content and compact
+  full-width group prefixes with strong-ja enabled.
+- `test/examples_colgroup.txt` covers existing two-row headers and mixed
+  colon positions in adjacent cells with the same name.
 - `test/examples_colgroup_with_no_asterisk.txt` includes
   `colgroupWithNoAsterisk` edge cases, including `foods:hh1` (no space,
   no group) and multi-row full-width-colon grouping.
@@ -101,9 +107,24 @@ strongJa-aware behavior is decided.
 - `test/examples_matrix_off_wrapper_colgroup.txt` extends the same
   guarantee to `matrix: false + wrapper + colgroup`.
 - Direct assertions in `test/test.js` cover duplicate registration,
-  malformed strong-marker fallback, the no-reparse fast path, wide existing
+  literal markers, disabled emphasis, parsed child reuse, wide existing
   two-row headers, preserved inline syntax after group-prefix stripping, and
   representative synthetic token `level`/`map` metadata. They also exercise
-  all 16 boolean combinations of the four public options.
-- `npm run benchmark` runs deterministic median-based render benchmarks for a
-  tall matrix table, many wrapped tables, and mixed wrapper/colgroup/matrix use.
+  all 16 boolean combinations of the four public options without strong-ja
+  and with strong-ja registered before or after table-ex. Keep positive and
+  negative cases for both colon positions and for plain names. Exercise
+  both single and existing two-row headers. Check that a late matrix
+  rejection skips inner scans and a growing header moves the body once.
+
+## Performance checks
+
+- `npm run benchmark` checks the rendered structure before timing the
+  table-ex rule and the full render separately. With multibody enabled,
+  separate independent tables with two blank lines.
+- Both wide cases use 20 tables with 80 grouped columns plus one leading
+  column per table. One generates a second row from starred prefixes.
+  The other starts with two rows and uses `colgroupWithNoAsterisk`.
+  Compare each case with its own baseline, since the inputs and options differ.
+- When a small timing difference merits investigation, also measure one
+  table with the same options and inline markup. Label batch totals and
+  single-table timings separately. Keep timing thresholds out of `npm test`.
