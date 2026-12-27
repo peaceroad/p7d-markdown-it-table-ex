@@ -54,11 +54,12 @@ switching the attrs package alone can change which cells reach table-ex.
 
 The updated MultiMarkdown parser preserves both valid cells and suppresses
 the overflow in these cases with either provider. See the
-[comparison of attrs providers](https://github.com/peaceroad/markdown-it-multimd-table/blob/package-p7d/README.md#comparing-attrs-providers)
+[comparison of attrs providers](https://github.com/peaceroad/markdown-it-multimd-table/blob/package-p7d/docs/p7d.md#comparing-attrs-providers)
 for the exact inputs, quoted text and following paragraphs.
 
-To detect lost content, set `tableDiagnostics: true` on the updated
-MultiMarkdown plugin. Pass an object as `env` to `md.render(source, env)`
+To [report hidden content](https://github.com/peaceroad/markdown-it-multimd-table/blob/package-p7d/docs/p7d.md#reporting-hidden-content),
+set `tableDiagnostics: true` on the updated MultiMarkdown plugin.
+Pass an object as `env` to `md.render(source, env)`
 and inspect `env.multimdTableDiagnostics`. The example above reports one
 hidden cell on line 3. Table-ex preserves the diagnostics when converting
 headers. Only the caller decides whether to log them.
