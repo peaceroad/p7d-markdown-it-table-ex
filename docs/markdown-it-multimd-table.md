@@ -4,8 +4,68 @@
 is the MultiMarkdown table parser used to develop and test
 `@peaceroad/markdown-it-table-ex` with markdown-it 15.
 
-The current release is `4.2.3-p7d.1`. Both the `latest` and `p7d` npm
-dist-tags point to this release.
+The development dependency starts at `4.2.3-p7d.3`. Check the resolved
+package when comparing a published build and a working copy. The local
+changes below were tested with markdown-it `15.2.1`.
+
+## What each plugin does
+
+1. MultiMarkdown recognizes table boundaries, captions and row groups.
+   Adjacent pipes extend the preceding cell. A valid `^^` continues the
+   cell immediately above with the same starting column and width.
+2. The selected attrs plugin parses and filters the attributes. The
+   updated MultiMarkdown implementation resolves mixed spans using
+   the accepted attributes and the separator width. A merged header
+   can have fewer `th` tokens than columns.
+3. Table-ex uses the visible tokens to assign scopes, convert the first
+   body column, group column headings and add the optional wrapper.
+   Captions stay inside the table before the column group. Attribute
+   order in HTML can change when span resolution is deferred.
+4. In the combined setup, register table-ex, MultiMarkdown, one attrs
+   provider, strong-ja and cjk-breaks-mod in that order. CJK line handling
+   runs after the attribute pass. Verify the active core order when
+   changing the companion versions.
+
+## Span checks for the updated implementations
+
+```md
+| A || B |
+| --- | --- | --- |
+| x {colspan=2} | **y** | **extra** |
+```
+
+This is a three-column table. The first body cell covers two columns,
+`y` remains bold in the third, and `extra` produces no text or markup.
+Repeat with `| A {colspan=2} | B |` as the header, then add another
+body after a blank line. Test each attrs provider separately. Without
+attrs the brace syntax remains ordinary input.
+
+## Choosing an attrs provider
+
+With markdown-it `15.2.1` and published MultiMarkdown `4.2.3-p7d.3`,
+switching the attrs package alone can change which cells reach table-ex.
+
+- With a three-column header, `@peaceroad/markdown-it-attrs@5.0.1-p7d.2`
+  keeps the merged cell in `| e | 5 ||`. Upstream `markdown-it-attrs@5.0.1`
+  drops the `5`. In a headerless table, upstream can keep an extra cell
+  after an explicit `colspan`.
+- With the merged header and body shown above, the scoped attrs package
+  can also hide `y` along with `extra`. Upstream keeps `y` in this example.
+
+The updated MultiMarkdown parser preserves both valid cells and suppresses
+the overflow in these cases with either provider. See the
+[comparison of attrs providers](https://github.com/peaceroad/markdown-it-multimd-table/blob/package-p7d/README.md#comparing-attrs-providers)
+for the exact inputs, quoted text and following paragraphs.
+
+To detect lost content, set `tableDiagnostics: true` on the updated
+MultiMarkdown plugin. Pass an object as `env` to `md.render(source, env)`
+and inspect `env.multimdTableDiagnostics`. The example above reports one
+hidden cell on line 3. Table-ex preserves the diagnostics when converting
+headers. Only the caller decides whether to log them.
+
+With markdown-it's built-in table rule, a `rowspan` longer than the body
+can trigger upstream's `tables tbody calculate` error handler. Reproduce
+that case with attrs alone before assigning it to table-ex.
 
 ## Why the scoped package exists
 
@@ -21,14 +81,14 @@ TypeScript entry points.
 
 ## Install and use with table-ex
 
-Applications using table-ex should install both packages:
+To enable the MultiMarkdown extensions, install the parser alongside table-ex.
 
 ```sh
-npm install @peaceroad/markdown-it-multimd-table @peaceroad/markdown-it-table-ex
+npm install markdown-it @peaceroad/markdown-it-multimd-table @peaceroad/markdown-it-table-ex
 ```
 
-Register the table parser before table-ex. Table-ex expects the parser options
-`headerless`, `multiline`, and `rowspan` to be enabled:
+Register the two plugins in either order. Enable the parser options
+`headerless`, `multiline`, and `rowspan` for the corresponding extensions.
 
 ```js
 import MarkdownIt from 'markdown-it'
@@ -50,7 +110,7 @@ the parser explicitly as shown above.
 
 ## Changes relative to upstream 4.2.3
 
-The scoped package contains two parser fixes:
+The original parser fixes include the following changes.
 
 1. It uses `Object.assign` instead of the removed `md.utils.assign` helper,
    allowing registration with markdown-it 15 without patching the markdown-it
@@ -70,7 +130,24 @@ The package has no runtime dependencies.
 
 ## Verification
 
-Release `4.2.3-p7d.1` passed:
+- `npm test` in table-ex runs the fixtures, option checks and integration
+  tests. `npm run test:integration` runs only the companion cases.
+  `npm run benchmark` checks the generated structure before timing.
+- `npm test` in MultiMarkdown covers the block rule, spans and delegated
+  attributes. `npm run test:package` rebuilds `dist/` and checks the
+  packed module and type entries.
+- Each test suite normally resolves the installed companion package.
+  To check two working copies, pack each into a temporary directory and
+  install both archives in the same consumer. Verify the resolved entry
+  points. Keep any existing build output safe when packing.
+- Capture HTML, token maps and levels, attribute owners, hidden children
+  and attrs errors. Run once without attrs and once per provider, with
+  both provider registration orders. Keep a case with a marker after a
+  short row and one under a horizontally covered column.
+
+### Historical verification
+
+Release `4.2.3-p7d.1` passed these checks.
 
 - all 56 upstream tests with 100% coverage;
 - lint, documentation, and distribution builds;

@@ -4,7 +4,7 @@ const isEmptyText = token => token.type === 'text' && token.content === '';
 
 const getStrongWrapper = inline => {
   const content = inline?.content;
-  if (typeof content !== 'string' || !content.startsWith('**') || !content.endsWith('**')) return null;
+  if (typeof content !== 'string' || !content.startsWith('**') || inline.hidden) return null;
 
   const children = inline.children;
   if (!Array.isArray(children)) return null;
@@ -14,7 +14,16 @@ const getStrongWrapper = inline => {
   if (children[first]?.type !== 'strong_open') return null;
   while (last > first && isEmptyText(children[last])) last--;
   if (children[last].type !== 'strong_close') return null;
-  return { start: first + 1, end: last };
+  // A cell suffix may have been consumed by an earlier rule. Require the
+  // strong range to cover the live children and leave inline attrs in place.
+  if (children[first].attrs?.length) return null;
+  let close = content.length - 2;
+  if (!content.endsWith('**')) {
+    // An ambiguous boundary could truncate sibling strong ranges on reparse.
+    close = content.indexOf('** ', 2);
+    if (close < 0 || children[last].markup !== '**' || content.includes('** ', close + 3)) return null;
+  }
+  return { start: first + 1, end: last, close };
 };
 
 const applyLevelAndMap = (token, level, map) => {
@@ -70,14 +79,15 @@ const removeStrongWrappers = (state, inline, wrapper = getStrongWrapper(inline))
   if (!wrapper) return;
   const { start, end } = wrapper;
   const { children } = inline;
-  const content = inline.content.slice(2, -2);
+  const content = inline.content.slice(2, wrapper.close);
 
   // Check for sibling ranges such as **a**b**c** only once we know the
   // cell will be converted. Preserve their historical interpretation.
   let depth = 1;
   for (let i = start; i < end; i++) {
-    if (children[i].type === 'strong_open') depth++;
-    if (children[i].type === 'strong_close' && --depth === 0) break;
+    const type = children[i].type;
+    if (type === 'strong_open') depth++;
+    if (type === 'strong_close' && --depth === 0) break;
   }
   if (depth !== 1) {
     setInlineParsedContent(state, inline, content);
@@ -161,13 +171,15 @@ const stripGroupPrefix = (state, inline, prefix) => {
 
   const children = inline.children;
   let first = 0;
-  if (children?.length >= 5 && isEmptyText(children[0]) &&
-      children[1].type === 'strong_open' && children[2].type === 'text' &&
-      children[3].type === 'strong_close') {
-    const marker = '**' + children[2].content + '**';
-    if (prefix.startsWith(marker)) {
-      prefix = prefix.slice(marker.length);
-      first = 4;
+  if (prefix.startsWith('**') && children?.length >= 5 && isEmptyText(children[0]) &&
+      children[1].type === 'strong_open') {
+    // The group grammar excludes inner asterisks. Even a formatted group
+    // name can be skipped without reparsing an already transformed label.
+    let close = 2;
+    while (close < children.length && children[close].type !== 'strong_close') close++;
+    if (close < children.length) {
+      prefix = prefix.slice(prefix.indexOf('**', 2) + 2);
+      first = close + 1;
     }
   }
 
@@ -181,6 +193,16 @@ const stripGroupPrefix = (state, inline, prefix) => {
   if (!head.content && children[first + 1]?.type !== 'strong_open') first++;
   inline.content = text;
   if (first) inline.children = children.slice(first);
+};
+
+// An ungrouped header spans both rows. Reuse the matrix check on the
+// first cell and preserve the attribute order of existing headers.
+const spanHeaderRows = (state, header, pos) => {
+  const open = state.tokens[pos];
+  const inline = state.tokens[pos + 1];
+  removeStrongWrappers(state, inline, inline === header.anchor ? header.anchorWrapper : undefined);
+  if (!header.second && open.attrIndex('rowspan') < 0) open.attrs.unshift(['rowspan', '2']);
+  else open.attrSet('rowspan', '2');
 };
 
 const createHeaderRows = (state, header, groups) => {
@@ -212,9 +234,7 @@ const createHeaderRows = (state, header, groups) => {
   for (const { name, span, column } of groups) {
     const pos = header.first[column];
     if (name === null) {
-      const open = tokens[pos];
-      if (open.attrIndex('rowspan') < 0) open.attrs.unshift(['rowspan', '2']);
-      else open.attrSet('rowspan', '2');
+      spanHeaderRows(state, header, pos);
       moveCell(pos);
       continue;
     }
@@ -250,48 +270,81 @@ const dropCell = (tokens, start, edits) => {
   else edits.push({ start, end });
 };
 
+const columnSpan = token => {
+  const value = Number(token.attrGet('colspan'));
+  return Number.isSafeInteger(value) && value > 1 ? value : 1;
+};
+
+// Match source columns before editing either row. MultiMarkdown omits ^^
+// cells, while || changes the width of a cell without adding a token.
+const matchSecondRow = (tokens, header, groups) => {
+  let i = 0;
+  for (const group of groups) {
+    // Named groups have already rejected rowspans on every source cell.
+    const covered = group.name === null && Number(tokens[header.first[group.column]].attrGet('rowspan')) > 1;
+    let remaining = covered ? 0 : group.span;
+    while (remaining > 0 && i < header.second.length) {
+      remaining -= columnSpan(tokens[header.second[i++]]);
+    }
+    if (remaining !== 0) return false;
+    group.secondEnd = i;
+  }
+  return i === header.second.length;
+};
+
 const updateHeaderRows = (state, header, groups, groupPattern, edits) => {
   const { tokens, Token } = state;
-  for (const { name, span, column } of groups) {
+  for (const { name, span, column, cells } of groups) {
     const pos = header.first[column];
-    const inline = tokens[pos + 1];
     if (name === null) {
-      tokens[pos].attrSet('rowspan', '2');
-    } else {
-      if (span > 1) tokens[pos].attrSet('colspan', String(span));
-      setInlineText(inline, Token, name);
-      for (let i = 1; i < span; i++) dropCell(tokens, header.first[column + i], edits);
-    }
-  }
-
-  for (let i = 0; i < header.second.length && i < header.first.length; i++) {
-    const pos = header.second[i];
-    if (!header.matches[i]) {
-      dropCell(tokens, pos, edits);
+      spanHeaderRows(state, header, pos);
       continue;
     }
-    const inline = tokens[pos + 1];
-    const match = groupPattern.exec(inline.content);
-    if (match) stripGroupPrefix(state, inline, match[0]);
+    if (span > 1) tokens[pos].attrSet('colspan', String(span));
+    setInlineText(tokens[pos + 1], Token, name);
+    for (let i = 1; i < cells; i++) dropCell(tokens, header.first[column + i], edits);
+  }
+
+  let i = 0;
+  for (const { name, secondEnd } of groups) {
+    while (i < secondEnd) {
+      const pos = header.second[i++];
+      if (name === null) {
+        dropCell(tokens, pos, edits);
+        continue;
+      }
+      const inline = tokens[pos + 1];
+      const match = groupPattern.exec(inline.content);
+      if (match) stripGroupPrefix(state, inline, match[0]);
+    }
   }
 };
 
 const setColgroup = (state, header, groupPattern, edits) => {
   const { tokens, Token } = state;
   const groups = [];
+  let hasWideGroup = false;
   for (let column = 0; column < header.first.length; column++) {
     const name = header.matches[column]?.[1].trim() ?? null;
-    if (name === null) {
-      const inline = tokens[header.first[column] + 1];
-      removeStrongWrappers(state, inline, inline === header.anchor ? header.anchorWrapper : undefined);
-    }
     const last = groups[groups.length - 1];
-    if (name !== null && last?.name === name) last.span++;
-    else groups.push({ name, span: 1, column });
+    // A MultiMarkdown cell can already cover several source columns.
+    // Only the number of actual tokens controls deletions in an existing row.
+    const cell = tokens[header.first[column]];
+    if (header.second && name !== null && Number(cell.attrGet('rowspan')) > 1) return;
+    const span = columnSpan(cell);
+    if (name !== null && last?.name === name) {
+      last.span += span;
+      last.cells++;
+      hasWideGroup = true;
+    } else {
+      if (name !== null && span > 1) hasWideGroup = true;
+      groups.push({ name, span, column, cells: 1 });
+    }
   }
+  if (header.second && !matchSecondRow(tokens, header, groups)) return;
   header.rowMap = tokens[header.rowStart].map ?? tokens[header.start].map;
 
-  if (groups.length < header.first.length) {
+  if (hasWideGroup) {
     const start = header.start;
     const insert = createColgroupTokens(Token, groups, tokens[start].level, header.rowMap);
     edits.push({ start, end: start, insert });
@@ -317,6 +370,9 @@ const processHeader = (state, start, opt, edits) => {
     if (token.type === 'thead_close' || token.type === 'table_close') break;
     if (token.type === 'th_open') {
       token.attrSet('scope', 'col');
+      // Covered cells can retain their source after attrs removed the
+      // children. They supply neither a group label nor a matrix anchor.
+      if (token.hidden) continue;
       if (opt.matrix && !header.anchor) header.anchor = tokens[pos + 1];
     }
     if (!header.first) continue;
@@ -331,7 +387,7 @@ const processHeader = (state, start, opt, edits) => {
     } else if (token.type === 'th_open' && row >= 1 && row <= 2) {
       // Block content in multiline cells is not a th/inline/th triple.
       const inline = tokens[pos + 1];
-      if (inline?.type !== 'inline' || tokens[pos + 2]?.type !== 'th_close') {
+      if (inline?.type !== 'inline' || inline.hidden || tokens[pos + 2]?.type !== 'th_close') {
         header.first = null;
         continue;
       }
@@ -380,7 +436,7 @@ const convertMatrix = (state, start, header) => {
       continue;
     }
     const pos = i + 1;
-    if (tokens[pos]?.type !== 'td_open' || tokens[pos + 1]?.type !== 'inline' ||
+    if (tokens[pos]?.type !== 'td_open' || tokens[pos].hidden || tokens[pos + 1]?.type !== 'inline' ||
         tokens[pos + 2]?.type !== 'td_close') return i;
     const wrapper = getStrongWrapper(tokens[pos + 1]);
     if (!wrapper) return i;
@@ -420,6 +476,11 @@ const tableEx = (state, opt) => {
 
     i++;
     let header;
+    // MultiMarkdown emits a caption before the header for either position.
+    if (tokens[i]?.type === 'caption_open') {
+      while (i < tokens.length && tokens[i].type !== 'caption_close' && tokens[i].type !== 'table_close') i++;
+      if (tokens[i]?.type === 'caption_close') i++;
+    }
     if (tokens[i]?.type === 'thead_open') {
       header = processHeader(state, i, opt, edits);
       i = header.end;

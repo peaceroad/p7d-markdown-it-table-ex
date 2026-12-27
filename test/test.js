@@ -389,6 +389,26 @@ const testGroupedLabels = () => {
   assert.doesNotMatch(distinct, /<colgroup>/)
   assert.match(distinct, /<th scope="col">g<\/th>\n<th scope="col">other<\/th>/)
 
+  // A preceding span rule may suppress a complete header cell while
+  // preserving its source for diagnostics. Never reparse that source.
+  const masked = createMd({ colgroup: true })
+  masked.core.ruler.before('table-ex', 'hide-covered-header', state => {
+    const start = state.tokens.findIndex(t => t.type === 'inline' && t.content.includes('hidden'))
+    assert.ok(start > 0)
+    for (let i = start - 1; i <= start + 1; i++) state.tokens[i].hidden = true
+    state.tokens[start].children = []
+  })
+  const one = masked.render('| h | **g**: B | **g**: *hidden* |\n| - | - | - |')
+  assert.doesNotMatch(one, /hidden|<colgroup>/)
+  assert.match(one, /<strong>g<\/strong>: B/)
+  const pair = masked.render('| **g**: A || **g**: B | **g**: *hidden* |\n| - | - | - |')
+  assert.match(pair, /<col span="3">/)
+  assert.match(pair, /<th colspan="3" scope="col">g<\/th>/)
+  assert.doesNotMatch(pair, /hidden/)
+  const second = masked.render('| h | **g:** | **g:** |\n| h | A | B | **g**: hidden |\n| - | - | - |')
+  assert.match(second, /<col span="2">/)
+  assert.doesNotMatch(second, /hidden/)
+
   const complex = '| h | **a _b_:** *x* | **a _b_:** y |\n| --- | --- | --- |\n| a | b | c |\n'
   assert.match(md.render(complex), /<th scope="col"><em>x<\/em><\/th>/)
 }
@@ -428,6 +448,22 @@ const testTableEdits = () => {
     row(['h', ...Array(width).fill('**g:** v')]) + row(Array(width + 1).fill('---'))
   const grouped = '| **h** | **g:** a | **g:** b |\n| --- | --- | --- |\n| **x** | 1 | 2 |\n'
   const plain = '| h | b |\n| --- | --- |\n| **x** | 2 |\n'
+
+  // A named group has already checked each member for a rowspan.
+  const twoRows = createMd({ matrix: false, colgroup: true })
+  let checks = 0
+  twoRows.core.ruler.before('table-ex', 'count-header-spans', state => {
+    for (const cell of state.tokens) {
+      if (cell.type !== 'th_open' || cell.map[0] !== 0) continue
+      const get = cell.attrGet
+      cell.attrGet = function (name) {
+        if (name === 'rowspan') checks++
+        return get.call(this, name)
+      }
+    }
+  })
+  assert.match(twoRows.render(merged(8)), /<th scope="col" colspan="8">g<\/th>/)
+  assert.strictEqual(checks, 9)
 
   // A shrinking two-row header without a tbody used to skip its table_close.
   // Adjacent wrapper end/start tokens must retain their source order.

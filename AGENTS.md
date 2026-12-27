@@ -13,6 +13,26 @@ conversion uses the strong tokens produced by the active inline parser.
   - `colgroup`: groups column headers and adds `<colgroup>` when a group
     spans multiple columns.
 
+## Ownership and rule order
+
+- Support both the built-in table rule and an explicitly registered
+  `@peaceroad/markdown-it-multimd-table`. MultiMarkdown replaces the block
+  rule. Table-ex consumes the resulting tokens once. Both installation
+  orders must work.
+- The application may select one attrs provider. Leave attribute parsing,
+  filtering, cell visibility and span placement to the earlier rules.
+  Keep a table ID on `table_open` when adding a wrapper. MultiMarkdown can
+  emit a caption before the header even for a bottom caption. Insert a
+  column group after the caption and before the header.
+- MultiMarkdown owns `tableDiagnostics` and publishes
+  `env.multimdTableDiagnostics` before table-ex runs. Preserve that field.
+  An omitted continuation or an empty cell alone does not establish
+  content loss. Leave reporting to the parser and logging to the caller.
+- Keep `renderInline()` unchanged. For a combined render, inspect the
+  tokens reaching `table-ex` after attrs and the active inline transforms.
+  Do not infer the execution order of core rules from the order of `.use()`
+  calls alone.
+
 ## Strong wrapper handling
 
 - Keep table-ex independent of plugin registration and private rule names.
@@ -20,7 +40,10 @@ conversion uses the strong tokens produced by the active inline parser.
   stays the same with or without it.
 - `getStrongWrapper()` checks the source `**...**` and returns the inner
   range bounded by parsed `strong_open` and `strong_close` tokens. Leave
-  literal markers such as `** row **` untouched.
+  literal markers such as `** row **` untouched. An earlier rule can
+  consume a trailing cell attribute and leave it in `inline.content`.
+  Preserve the cell's attributes when converting `**r** {.row}`. Keep
+  the strong element in `**r**{.row}` when it owns the class.
 - `removeStrongWrappers()` uses that range to reuse children and adjust
   levels. Defer the inner scan for sibling ranges such as `**a**b**c**`
   until the cell is converted. Keep the compatibility reparse for them.
@@ -55,6 +78,14 @@ conversion uses the strong tokens produced by the active inline parser.
   in `**キー**：ワード` and `**キー：**ワード`. Apply the same spacing rules
   to plain names. Ignore adjacent strong delimiter runs such as
   `**料理：****A**`.
+- Count only visible header cells. Never reparse the retained
+  `inline.content` of a hidden cell. Do not convert block content in a
+  multiline header as a simple `th_open` / `inline` / `th_close` triple.
+- In `setColgroup()`, a group's span counts physical columns, while its
+  cell count controls deletions. `matchSecondRow()` checks the widths
+  before any structural edit. Skip slots already occupied by an ungrouped
+  header's rowspan. Reject a named group crossing rows or an incompatible
+  second row. `spanHeaderRows()` handles ungrouped headers in both paths.
 - `createHeaderRows()` moves the original cell tokens into two new rows
   so alignment, metadata, and inline transformations survive. With an
   existing second row, `updateHeaderRows()` sets `colspan` and `rowspan`
@@ -90,6 +121,18 @@ conversion uses the strong tokens produced by the active inline parser.
 
 ## Tests
 
+- `npm test` runs both `test/test.js` and `test/integration.js`. Use
+  `npm run test:integration` to isolate the companion-plugin cases.
+- Run the integration cases without attrs, with
+  `@peaceroad/markdown-it-attrs`, and with upstream `markdown-it-attrs`,
+  using separate parsers. Include a table followed by an attribute line
+  with and without a blank line. Verify the owning token, visible HTML
+  and any `errorHandler` calls. Equivalent attributes can arrive in
+  different orders when span resolution is deferred.
+- Tests normally load the installed MultiMarkdown package. When both
+  repositories change, also test the two working implementations together
+  and verify the packed entry points. A local build and a registry package
+  can report the same version. See `docs/markdown-it-multimd-table.md`.
 - `test/test.js` runs multiple fixtures with different plugin options.
 - `test/examples_strongja.txt` checks complex inline content and compact
   full-width group prefixes with strong-ja enabled.
