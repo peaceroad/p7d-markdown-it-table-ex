@@ -102,11 +102,10 @@ cjk-breaks-mod 0.2.2 and either `@peaceroad/markdown-it-attrs@5.0.1-p7d.2`
 or `markdown-it-attrs@5.0.1`. To use the upstream provider, install it
 and change the attrs import to `import attrs from 'markdown-it-attrs'`.
 
-**Version note.** The published MultiMarkdown `4.2.3-p7d.3` can lose the
-cell containing `5` in `| e | 5 ||` with upstream attrs. The combined
-span examples assume the updated MultiMarkdown implementation with the
-attrs compatibility rules. Table-ex respects cell visibility established
-by the parser. The [integration notes](docs/markdown-it-multimd-table.md#choosing-an-attrs-provider)
+**Version note.** The combined span examples use MultiMarkdown
+`4.2.3-p7d.4`. With `4.2.3-p7d.3` and upstream attrs, the cell containing
+`5` in `| e | 5 ||` can disappear. Table-ex respects the cell visibility
+set by the parser. The [integration notes](https://github.com/peaceroad/p7d-markdown-it-table-ex/blob/main/docs/markdown-it-multimd-table.md#choosing-an-attrs-provider)
 compare both attrs providers and explain how to collect reports of hidden
 content with MultiMarkdown's `tableDiagnostics` option.
 

@@ -4,19 +4,19 @@
 is the MultiMarkdown table parser used to develop and test
 `@peaceroad/markdown-it-table-ex` with markdown-it 15.
 
-The development dependency starts at `4.2.3-p7d.3`. Check the resolved
-package when comparing a published build and a working copy. The local
-changes below were tested with markdown-it `15.2.1`.
+The examples use table-ex `0.4.1`, MultiMarkdown `4.2.3-p7d.4` and
+markdown-it `15.2.1`. The development dependency also allows
+`4.2.3-p7d.3`, so check the installed version when comparing results.
 
 ## What each plugin does
 
 1. MultiMarkdown recognizes table boundaries, captions and row groups.
    Adjacent pipes extend the preceding cell. A valid `^^` continues the
    cell immediately above with the same starting column and width.
-2. The selected attrs plugin parses and filters the attributes. The
-   updated MultiMarkdown implementation resolves mixed spans using
-   the accepted attributes and the separator width. A merged header
-   can have fewer `th` tokens than columns.
+2. The selected attrs plugin parses and filters the attributes.
+   MultiMarkdown resolves mixed spans using the accepted attributes
+   and the separator width. A merged header can have fewer `th` tokens
+   than columns.
 3. Table-ex uses the visible tokens to assign scopes, convert the first
    body column, group column headings and add the optional wrapper.
    Captions stay inside the table before the column group. Attribute
@@ -26,7 +26,7 @@ changes below were tested with markdown-it `15.2.1`.
    runs after the attribute pass. Verify the active core order when
    changing the companion versions.
 
-## Span checks for the updated implementations
+## Span checks
 
 ```md
 | A || B |
@@ -42,7 +42,7 @@ attrs the brace syntax remains ordinary input.
 
 ## Choosing an attrs provider
 
-With markdown-it `15.2.1` and published MultiMarkdown `4.2.3-p7d.3`,
+With markdown-it `15.2.1` and MultiMarkdown `4.2.3-p7d.3`,
 switching the attrs package alone can change which cells reach table-ex.
 
 - With a three-column header, `@peaceroad/markdown-it-attrs@5.0.1-p7d.2`
@@ -52,13 +52,13 @@ switching the attrs package alone can change which cells reach table-ex.
 - With the merged header and body shown above, the scoped attrs package
   can also hide `y` along with `extra`. Upstream keeps `y` in this example.
 
-The updated MultiMarkdown parser preserves both valid cells and suppresses
+MultiMarkdown `4.2.3-p7d.4` preserves both valid cells and suppresses
 the overflow in these cases with either provider. See the
 [comparison of attrs providers](https://github.com/peaceroad/markdown-it-multimd-table/blob/package-p7d/docs/p7d.md#comparing-attrs-providers)
 for the exact inputs, quoted text and following paragraphs.
 
 To [report hidden content](https://github.com/peaceroad/markdown-it-multimd-table/blob/package-p7d/docs/p7d.md#reporting-hidden-content),
-set `tableDiagnostics: true` on the updated MultiMarkdown plugin.
+set `tableDiagnostics: true` on MultiMarkdown `4.2.3-p7d.4`.
 Pass an object as `env` to `md.render(source, env)`
 and inspect `env.multimdTableDiagnostics`. The example above reports one
 hidden cell on line 3. Table-ex preserves the diagnostics when converting
